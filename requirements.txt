@@ -1,5 +1,5 @@
 # Core Framework
-flet>=0.21.0
+flet[all]==0.28.3
 
 # Firebase Services
 firebase-admin>=6.4.0
