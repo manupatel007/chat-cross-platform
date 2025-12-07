@@ -12,8 +12,11 @@ from config.app_config import (
     WINDOW_MIN_HEIGHT,
 )
 from services.auth_service import AuthService
+from services.chat_service import ChatService
 from ui.login_view import LoginView
 from ui.register_view import RegisterView
+from ui.chat_list_view import ChatListView
+from ui.chat_view import ChatView
 
 
 class ChatApp:
@@ -23,10 +26,17 @@ class ChatApp:
         self.page = page
         self.current_user = None
         self.auth_service = AuthService()
+        self.chat_service = ChatService()
         
         # Views
         self.login_view = None
         self.register_view = None
+        self.chat_list_view = None
+        self.chat_view = None
+        
+        # Current conversation
+        self.current_conversation_id = None
+        self.current_other_user = None
         
         self.setup_page()
         self.show_login()
@@ -98,84 +108,117 @@ class ChatApp:
     def show_chat_list(self):
         """Show chat list screen."""
         self.page.clean()
-        self.page.add(
-            ft.Container(
-                content=ft.Column(
-                    [
-                        # App bar
-                        ft.Container(
-                            content=ft.Row(
-                                [
-                                    ft.Text(
-                                        "ChatApp",
-                                        size=24,
-                                        weight=ft.FontWeight.BOLD,
-                                    ),
-                                    ft.Row(
-                                        [
-                                            ft.Text(
-                                                f"Welcome, {self.current_user.username}!",
-                                                size=14,
-                                            ),
-                                            ft.IconButton(
-                                                icon="logout",
-                                                tooltip="Logout",
-                                                on_click=self.handle_logout,
-                                            ),
-                                        ],
-                                    ),
-                                ],
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                            ),
-                            bgcolor="primary",
-                            padding=16,
-                        ),
-                        
-                        # Placeholder for chat list
-                        ft.Container(
-                            content=ft.Column(
-                                [
-                                    ft.Icon(
-                                        "chat_outlined",
-                                        size=80,
-                                        color="grey400",
-                                    ),
-                                    ft.Text(
-                                        "No conversations yet",
-                                        size=20,
-                                        color="grey600",
-                                    ),
-                                    ft.Text(
-                                        "Chat list view coming soon...",
-                                        size=14,
-                                        color="grey500",
-                                    ),
-                                ],
-                                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                                alignment=ft.MainAxisAlignment.CENTER,
-                            ),
-                            expand=True,
-                            alignment=ft.alignment.center,
-                        ),
-                    ],
-                ),
-                expand=True,
-            )
+        self.chat_list_view = ChatListView(
+            page=self.page,
+            current_user=self.current_user,
+            on_chat_click=self.open_chat,
+            on_logout=self.handle_logout,
+            on_search_user=self.handle_search_users,
         )
+        self.page.add(self.chat_list_view.container)
+        
+        # Load conversations
+        self.refresh_conversations()
         self.page.update()
     
-    def handle_logout(self, e):
+    def refresh_conversations(self):
+        """Refresh the conversations list."""
+        if not self.current_user or not self.chat_list_view:
+            return
+        
+        conversations = self.chat_service.get_user_conversations(self.current_user.uid)
+        self.chat_list_view.update_conversations(conversations, self.chat_service)
+    
+    def handle_search_users(self, query: str):
+        """Handle user search."""
+        users = self.chat_service.search_users(query, exclude_uid=self.current_user.uid)
+        self.chat_list_view.show_search_results(users)
+    
+    def open_chat(self, other_user_uid: str):
+        """Open chat with a specific user."""
+        # Get other user's info
+        other_user = self.chat_service.get_user_by_uid(other_user_uid)
+        if not other_user:
+            print("User not found")
+            return
+        
+        # Create or get conversation
+        conversation_id = self.chat_service.create_conversation(
+            self.current_user.uid,
+            other_user_uid
+        )
+        
+        self.current_conversation_id = conversation_id
+        self.current_other_user = other_user
+        
+        # Show chat view
+        self.show_chat(conversation_id)
+    
+    def show_chat(self, conversation_id: str):
+        """Show individual chat screen."""
+        self.page.clean()
+        self.chat_view = ChatView(
+            page=self.page,
+            current_user=self.current_user,
+            other_user=self.current_other_user,
+            on_back=self.back_to_chat_list,
+            on_send_message=self.handle_send_message,
+        )
+        self.page.add(self.chat_view.container)
+        
+        # Load messages
+        self.refresh_messages()
+        self.page.update()
+        
+        # Set up auto-refresh for messages (polling every 2 seconds)
+        self.page.run_task(self.auto_refresh_messages)
+    
+    def refresh_messages(self):
+        """Refresh messages in current chat."""
+        if not self.current_conversation_id or not self.chat_view:
+            return
+        
+        messages = self.chat_service.get_messages(self.current_conversation_id)
+        self.chat_view.update_messages(messages)
+    
+    async def auto_refresh_messages(self):
+        """Auto-refresh messages every 2 seconds."""
+        import asyncio
+        while self.chat_view and self.current_conversation_id:
+            await asyncio.sleep(2)
+            self.refresh_messages()
+    
+    def handle_send_message(self, text: str):
+        """Handle sending a message."""
+        if not self.current_conversation_id:
+            return
+        
+        success = self.chat_service.send_message(
+            self.current_conversation_id,
+            self.current_user.uid,
+            self.current_user.username,
+            text
+        )
+        
+        if success:
+            # Refresh messages immediately
+            self.refresh_messages()
+    
+    def back_to_chat_list(self):
+        """Go back to chat list."""
+        self.current_conversation_id = None
+        self.current_other_user = None
+        self.chat_view = None
+        self.show_chat_list()
+    
+    def handle_logout(self, e=None):
         """Handle user logout."""
         if self.current_user:
             self.auth_service.sign_out(self.current_user.uid)
             print(f"✓ Logged out: {self.current_user.username}")
             self.current_user = None
         self.show_login()
-    
-    def show_chat(self, conversation_id: str):
-        """Show individual chat screen."""
-        # Placeholder for chat view
-        pass
+
 
 
 def main(page: ft.Page):
