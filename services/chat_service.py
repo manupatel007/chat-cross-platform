@@ -31,7 +31,7 @@ class ChatService:
         conversation_id = f"{sorted_uids[0]}_{sorted_uids[1]}"
         
         # Check if conversation already exists
-        existing = self.db.child("conversations").child(conversation_id).get().val()
+        existing = self.db.child("conversations").child(conversation_id).get()
         if existing:
             return conversation_id
         
@@ -94,7 +94,7 @@ class ChatService:
             List of messages
         """
         try:
-            messages_data = self.db.child("conversations").child(conversation_id).child("messages").get().val()
+            messages_data = self.db.child("conversations").child(conversation_id).child("messages").get()
             
             if not messages_data:
                 return []
@@ -123,7 +123,7 @@ class ChatService:
             List of conversation data
         """
         try:
-            all_conversations = self.db.child("conversations").get().val()
+            all_conversations = self.db.child("conversations").get()
             
             if not all_conversations:
                 return []
@@ -156,7 +156,7 @@ class ChatService:
             Other user's UID or None
         """
         try:
-            conv_data = self.db.child("conversations").child(conversation_id).get().val()
+            conv_data = self.db.child("conversations").child(conversation_id).get()
             if not conv_data:
                 return None
             
@@ -180,7 +180,7 @@ class ChatService:
             User object or None
         """
         try:
-            user_data = self.db.child("users").child(uid).get().val()
+            user_data = self.db.child("users").child(uid).get()
             if user_data:
                 return User.from_dict(user_data)
             return None
@@ -200,7 +200,7 @@ class ChatService:
             List of users matching query
         """
         try:
-            all_users = self.db.child("users").get().val()
+            all_users = self.db.child("users").get()
             
             if not all_users:
                 return []

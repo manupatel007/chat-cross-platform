@@ -1,6 +1,8 @@
 """
 Authentication service using Firebase Authentication.
 """
+import os
+import requests
 from typing import Optional, Tuple
 from config.firebase_config import get_auth, get_db
 from models.user import User
@@ -31,9 +33,26 @@ class AuthService:
             if self._is_username_taken(username):
                 return False, None, "Username is already taken"
             
-            # Create user with Firebase Auth
-            user_auth = self.auth.create_user_with_email_and_password(email, password)
-            uid = user_auth['localId']
+            # Create user with Firebase Auth (Admin SDK)
+            try:
+                user_record = self.auth.create_user(
+                    email=email,
+                    password=password,
+                    display_name=username
+                )
+                uid = user_record.uid
+            except ValueError as ve:
+                return False, None, str(ve)
+            except Exception as e:
+                # Map common firebase exceptions if possible, otherwise use string
+                error_msg = str(e)
+                if "EMAIL_EXISTS" in error_msg:
+                    return False, None, "Email is already registered"
+                elif "WEAK_PASSWORD" in error_msg:
+                    return False, None, "Password should be at least 6 characters"
+                elif "INVALID_EMAIL" in error_msg:
+                    return False, None, "Invalid email address"
+                return False, None, f"Registration failed: {error_msg}"
             
             # Create user document in database
             user = User(
@@ -53,16 +72,7 @@ class AuthService:
             return True, user, None
             
         except Exception as e:
-            error_msg = str(e)
-            # Parse Firebase error messages
-            if "EMAIL_EXISTS" in error_msg:
-                return False, None, "Email is already registered"
-            elif "WEAK_PASSWORD" in error_msg:
-                return False, None, "Password should be at least 6 characters"
-            elif "INVALID_EMAIL" in error_msg:
-                return False, None, "Invalid email address"
-            else:
-                return False, None, f"Registration failed: {error_msg}"
+            return False, None, f"Registration system error: {str(e)}"
     
     def sign_in(self, email: str, password: str) -> Tuple[bool, Optional[User], Optional[str]]:
         """
@@ -76,15 +86,38 @@ class AuthService:
             Tuple of (success, user_object, error_message)
         """
         try:
-            # Authenticate with Firebase
-            user_auth = self.auth.sign_in_with_email_and_password(email, password)
-            uid = user_auth['localId']
+            # Authenticate with Firebase REST API
+            api_key = os.getenv("FIREBASE_API_KEY")
+            if not api_key:
+                return False, None, "Firebase API Key not configured"
+
+            url = f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={api_key}"
+            payload = {
+                "email": email,
+                "password": password,
+                "returnSecureToken": True
+            }
+            
+            response = requests.post(url, json=payload)
+            response_data = response.json()
+            
+            if response.status_code != 200:
+                error_msg = response_data.get("error", {}).get("message", "Unknown error")
+                if "INVALID_PASSWORD" in error_msg or "EMAIL_NOT_FOUND" in error_msg:
+                    return False, None, "Invalid email or password"
+                elif "INVALID_EMAIL" in error_msg:
+                    return False, None, "Invalid email address"
+                else:
+                    return False, None, f"Login failed: {error_msg}"
+
+            uid = response_data.get("localId")
             
             # Get user data from database
-            user_data = self.db.child("users").child(uid).get().val()
+            user_data = self.db.child("users").child(uid).get()
             
             if not user_data:
-                return False, None, "User data not found"
+                # Fallback if user exists in Auth but not in DB (shouldn't happen in normal flow)
+                return False, None, "User data not found in database"
             
             user = User.from_dict(user_data)
             
@@ -97,13 +130,7 @@ class AuthService:
             return True, user, None
             
         except Exception as e:
-            error_msg = str(e)
-            if "INVALID_PASSWORD" in error_msg or "EMAIL_NOT_FOUND" in error_msg:
-                return False, None, "Invalid email or password"
-            elif "INVALID_EMAIL" in error_msg:
-                return False, None, "Invalid email address"
-            else:
-                return False, None, f"Login failed: {error_msg}"
+            return False, None, f"Login system error: {str(e)}"
     
     def sign_out(self, uid: str) -> bool:
         """
@@ -137,7 +164,7 @@ class AuthService:
             User object or None
         """
         try:
-            user_data = self.db.child("users").child(uid).get().val()
+            user_data = self.db.child("users").child(uid).get()
             if user_data:
                 return User.from_dict(user_data)
             return None
@@ -156,7 +183,7 @@ class AuthService:
             True if taken, False otherwise
         """
         try:
-            result = self.db.child("usernames").child(username).get().val()
+            result = self.db.child("usernames").child(username).get()
             return result is not None
         except Exception as e:
             print(f"Error checking username: {e}")
